@@ -1,0 +1,6 @@
+@EmployeeShiftManagementSystem_HostAddress = http://localhost:5281
+
+GET {{EmployeeShiftManagementSystem_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
