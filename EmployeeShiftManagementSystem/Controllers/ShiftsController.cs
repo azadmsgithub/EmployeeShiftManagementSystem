@@ -16,7 +16,12 @@ public class ShiftsController : ControllerBase
     }
 
     [HttpGet("{id}")]
-    public async Task<IActionResult> GetById(Guid id) { /* ... */ }
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var shift = await _service.GetByIdAsync(id);
+        if (shift == null) return NotFound();
+        return Ok(shift);
+    }
 
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(Guid id, [FromBody] CreateShiftDto dto)

@@ -1,65 +1,142 @@
-﻿using Microsoft.EntityFrameworkCore;
-using EmployeeShiftManagement.Data;
-using EmployeeShiftManagement.Models;
+using System.Collections.Concurrent;
 
-public class ShiftService : IShiftService
+public sealed class ShiftService : IShiftService
 {
-    private readonly AppDbContext _context;
-    public ShiftService(AppDbContext context) => _context = context;
+    private readonly ConcurrentDictionary<Guid, Shift> _shifts = new();
+    private readonly IEmployeeService _employees;
 
-    public async Task<Shift> AssignShiftAsync(Shift shift)
+    public ShiftService(IEmployeeService employees)
     {
-        bool overlap = await _context.Shifts.AnyAsync(s =>
-            s.EmployeeId == shift.EmployeeId && !s.IsDeleted &&
-            ((shift.StartTime < s.EndTime) && (shift.EndTime > s.StartTime)));
-
-        if (overlap)
-            throw new Exception("Overlapping shift detected.");
-
-        _context.Shifts.Add(shift);
-        await _context.SaveChangesAsync();
-        return shift;
+        _employees = employees;
+        Seed(DemoData.EmployeeIdOne, new DateTime(2026, 12, 17, 9, 0, 0), 8);
+        Seed(DemoData.EmployeeIdTwo, new DateTime(2026, 12, 17, 10, 0, 0), 6);
     }
 
-    public async Task<bool> SoftDeleteShiftAsync(int id)
+    public async Task<ShiftDto> CreateAsync(CreateShiftDto dto)
     {
-        var shift = await _context.Shifts.FindAsync(id);
-        if (shift == null) return false;
+        Validate(dto);
+        var employee = await _employees.GetByIdAsync(dto.EmployeeId);
+        if (employee is not { IsActive: true })
+            throw new ArgumentException("An active employee is required.", nameof(dto));
+        if (HasOverlap(dto))
+            throw new InvalidOperationException("Overlapping shift detected.");
+
+        var shift = new Shift
+        {
+            EmployeeId = dto.EmployeeId,
+            StartTime = dto.StartTime,
+            EndTime = dto.EndTime
+        };
+        _shifts[shift.Id] = shift;
+        return ToDto(shift);
+    }
+
+    public Task<ShiftDto?> GetByIdAsync(Guid id)
+    {
+        return Task.FromResult(_shifts.TryGetValue(id, out var shift) && !shift.IsDeleted
+            ? ToDto(shift)
+            : null);
+    }
+
+    public async Task<ShiftDto?> UpdateAsync(Guid id, CreateShiftDto dto)
+    {
+        Validate(dto);
+        if (!_shifts.TryGetValue(id, out var shift) || shift.IsDeleted)
+            return null;
+
+        var employee = await _employees.GetByIdAsync(dto.EmployeeId);
+        if (employee is not { IsActive: true })
+            return null;
+        if (HasOverlap(dto, id))
+            throw new InvalidOperationException("Overlapping shift detected.");
+
+        shift.EmployeeId = dto.EmployeeId;
+        shift.StartTime = dto.StartTime;
+        shift.EndTime = dto.EndTime;
+        return ToDto(shift);
+    }
+
+    public Task<bool> SoftDeleteAsync(Guid id)
+    {
+        if (!_shifts.TryGetValue(id, out var shift) || shift.IsDeleted)
+            return Task.FromResult(false);
+
         shift.IsDeleted = true;
-        await _context.SaveChangesAsync();
-        return true;
+        return Task.FromResult(true);
     }
 
-    public async Task<IEnumerable<Shift>> GetShiftsAsync(DateTime? start, DateTime? end)
+    public Task<IEnumerable<ShiftDto>> GetShiftsAsync(DateTime? start, DateTime? end)
     {
-        var query = _context.Shifts.Include(s => s.Employee).Where(s => !s.IsDeleted);
-        if (start.HasValue && end.HasValue)
-            query = query.Where(s => s.StartTime >= start && s.EndTime <= end);
-        return await query.ToListAsync();
+        var shifts = _shifts.Values
+            .Where(shift => !shift.IsDeleted)
+            .Where(shift => !start.HasValue || shift.StartTime >= start.Value)
+            .Where(shift => !end.HasValue || shift.EndTime <= end.Value)
+            .OrderBy(shift => shift.StartTime)
+            .Select(ToDto)
+            .ToArray();
+        return Task.FromResult<IEnumerable<ShiftDto>>(shifts);
     }
 
-    public async Task<double> GetTotalHoursAsync(int empId, DateTime start, DateTime end)
+    public async Task<TimeSpan> GetTotalHoursAsync(Guid employeeId, DateTime from, DateTime to)
     {
-        var shifts = await _context.Shifts
-            .Where(s => s.EmployeeId == empId && !s.IsDeleted &&
-                        s.StartTime >= start && s.EndTime <= end)
-            .ToListAsync();
-        return shifts.Sum(s => (s.EndTime - s.StartTime).TotalHours);
+        var shifts = await GetShiftsAsync(from, to);
+        var total = shifts
+            .Where(shift => shift.EmployeeId == employeeId)
+            .Sum(shift => (shift.EndTime - shift.StartTime).TotalHours);
+        return TimeSpan.FromHours(total);
     }
 
-    public async Task<Employee> GetTopEmployeeByHoursAsync(int month, int year)
+    public async Task<EmployeeHoursDto?> GetEmployeeWithMostHoursAsync(int year, int month)
     {
-        var query = await _context.Shifts
-            .Where(s => s.StartTime.Month == month && s.StartTime.Year == year && !s.IsDeleted)
-            .GroupBy(s => s.EmployeeId)
-            .Select(g => new
-            {
-                EmployeeId = g.Key,
-                TotalHours = g.Sum(s => (s.EndTime - s.StartTime).TotalHours)
-            })
-            .OrderByDescending(x => x.TotalHours)
-            .FirstOrDefaultAsync();
+        if (month is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(month));
 
-        return query == null ? null : await _context.Employees.FindAsync(query.EmployeeId);
+        var top = _shifts.Values
+            .Where(shift => !shift.IsDeleted && shift.StartTime.Year == year && shift.StartTime.Month == month)
+            .GroupBy(shift => shift.EmployeeId)
+            .Select(group => new { EmployeeId = group.Key, Hours = group.Sum(shift => (shift.EndTime - shift.StartTime).TotalHours) })
+            .OrderByDescending(group => group.Hours)
+            .FirstOrDefault();
+
+        if (top == null) return null;
+        var employee = await _employees.GetByIdAsync(top.EmployeeId);
+        return employee == null
+            ? null
+            : new EmployeeHoursDto { EmployeeId = employee.Id, FullName = $"{employee.FirstName} {employee.LastName}", TotalHours = top.Hours };
     }
+
+    public async Task<double> GetAverageHoursAsync(DateTime from, DateTime to)
+    {
+        var shifts = (await GetShiftsAsync(from, to)).ToArray();
+        return shifts.Length == 0
+            ? 0
+            : shifts.Average(shift => (shift.EndTime - shift.StartTime).TotalHours);
+    }
+
+    private void Seed(Guid employeeId, DateTime startTime, int hours)
+    {
+        var shift = new Shift { EmployeeId = employeeId, StartTime = startTime, EndTime = startTime.AddHours(hours) };
+        _shifts[shift.Id] = shift;
+    }
+
+    private static void Validate(CreateShiftDto dto)
+    {
+        if (dto.EndTime <= dto.StartTime)
+            throw new ArgumentException("Shift end time must be after its start time.", nameof(dto));
+    }
+
+    private bool HasOverlap(CreateShiftDto dto, Guid? excludeShiftId = null) =>
+        _shifts.Values.Any(shift =>
+            shift.Id != excludeShiftId &&
+            !shift.IsDeleted &&
+            shift.EmployeeId == dto.EmployeeId &&
+            dto.StartTime < shift.EndTime &&
+            dto.EndTime > shift.StartTime);
+
+    private static ShiftDto ToDto(Shift shift) => new()
+    {
+        Id = shift.Id,
+        EmployeeId = shift.EmployeeId,
+        StartTime = shift.StartTime,
+        EndTime = shift.EndTime
+    };
 }

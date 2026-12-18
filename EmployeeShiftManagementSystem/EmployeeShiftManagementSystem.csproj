@@ -7,13 +7,22 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.10" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.10" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="9.0.10">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../CreateEmployeeDto.cs" />
+    <Compile Include="../CreateShiftDto.cs" />
+    <Compile Include="../Employee.cs" />
+    <Compile Include="../EmployeeDto.cs" />
+    <Compile Include="../EmployeeService.cs" />
+    <Compile Include="../EmployeeHoursDto.cs" />
+    <Compile Include="../IEmployeeService.cs" />
+    <Compile Include="../IShiftService.cs" />
+    <Compile Include="../PagedResult.cs" />
+    <Compile Include="../Shift.cs" />
+    <Compile Include="../ShiftDto.cs" />
+    <Compile Include="../ShiftService.cs" />
   </ItemGroup>
 
 </Project>

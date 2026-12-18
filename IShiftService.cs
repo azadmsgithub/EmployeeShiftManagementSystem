@@ -1,6 +1,7 @@
 ﻿public interface IShiftService
 {
     Task<ShiftDto> CreateAsync(CreateShiftDto dto);
+    Task<ShiftDto?> GetByIdAsync(Guid id);
     Task<ShiftDto?> UpdateAsync(Guid id, CreateShiftDto dto);
     Task<bool> SoftDeleteAsync(Guid id);
     Task<IEnumerable<ShiftDto>> GetShiftsAsync(DateTime? start, DateTime? end);

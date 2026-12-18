@@ -1,7 +1,4 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using EmployeeShiftManagement.Models;
-using EmployeeShiftManagement.Services;
-
 
 namespace EmployeeShiftManagement.Controllers
 {
